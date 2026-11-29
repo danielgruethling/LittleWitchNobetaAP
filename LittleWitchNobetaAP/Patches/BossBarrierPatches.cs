@@ -2,6 +2,7 @@ using HarmonyLib;
 using Il2Cpp;
 using LittleWitchNobetaAP.Archipelago;
 using LittleWitchNobetaAP.Utils;
+using MelonLoader;
 
 namespace LittleWitchNobetaAP.Patches;
 
@@ -17,14 +18,16 @@ public static class BossBarrierPatches
             (StageId.Shrine, "/SEM/AreaEvent/RoomBoss/Other/MagicWall") => "Specter Armor Soul",
             (StageId.Shrine, "/SEM/AreaEvent/RoomBoss/Other/MagicWall02") => "Specter Armor Soul",
             (StageId.Shrine, "/SEM/AreaEvent/Room10/Other/04.MagicWall") => "Enraged Armor Soul",
+            (StageId.Shrine, "/SEM/AreaEvent/Room10/Other/05.MagicWall") => "Enraged Armor Soul",
             (StageId.Underground, "/SEM/AreaEvent/RoomBoss/Other/09MagicWall01") => "Tania Soul",
+            (StageId.Underground, "/SEM/AreaEvent/RoomBoss/Other/10MagicWall02") => "Tania Soul",
             (StageId.DarkTunnel, "/SEM/AreaEvent/RoomBoss/Other/10-1MagicWall") => "Vanessa Soul",
             (StageId.DarkTunnel, "/SEM/AreaEvent/RoomBoss/Other/10-2MagicWall (1)") => "Vanessa Soul",
             _ => null
         };
     }
 
-    private static bool CheckIsBarrierSuppressed(MagicWall wall)
+    internal static bool CheckIsBarrierSuppressed(MagicWall wall)
     {
         if (!ArchipelagoClient.IsAuthenticated
             || !(ArchipelagoClient.ServerData.Settings?.SkippableBossesEnabled ?? false)
@@ -45,7 +48,12 @@ public static class BossBarrierPatches
     private static class MagicWallOpenEvent
     {
         [HarmonyPrefix]
-        private static bool Prefix(MagicWall __instance) => !CheckIsBarrierSuppressed(__instance);
+        private static bool Prefix(MagicWall __instance)
+        {
+            if (!CheckIsBarrierSuppressed(__instance)) return true;
+            Melon<LwnApMod>.Logger.Msg($"Suppressed boss barrier outside fight: {UnityUtils.GetObjectPath(__instance.gameObject)}");
+            return false;
+        }
     }
 
     [HarmonyPatch(typeof(SceneManager), nameof(SceneManager.LoadScript))]
@@ -64,6 +72,7 @@ public static class BossBarrierPatches
             if (trigger is null || trigger.SoulName == _activeBossSoul) return;
 
             _activeBossSoul = trigger.SoulName;
+            Melon<LwnApMod>.Logger.Msg($"Restoring boss barriers for fight: {_activeBossSoul}");
             foreach (var wall in UnityUtils.FindComponentsByTypeForced<MagicWall>())
             {
                 if (GetBarrierBossSoul(wall) != _activeBossSoul) continue;
