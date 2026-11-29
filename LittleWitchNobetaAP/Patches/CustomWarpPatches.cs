@@ -13,6 +13,22 @@ namespace LittleWitchNobetaAP.Patches;
 // logic generation if enabled
 public static class CustomWarpPatches
 {
+    private static SavePoint? _specterArmorShortcut;
+
+    private static void RefreshSpecterArmorShortcut(bool bossJustDefeated = false)
+    {
+        if (!ArchipelagoClient.IsAuthenticated || !Singletons.SceneManager
+            || Singletons.SceneManager.stageId != (int)StageId.Shrine
+            || _specterArmorShortcut is null || !_specterArmorShortcut) return;
+
+        var canUseShortcut = (ArchipelagoClient.ServerData.Settings?.SkippableBossesEnabled ?? false)
+                             || (Singletons.GameSave?.flags.stage01Cleared ?? false)
+                             || bossJustDefeated;
+        var collider = _specterArmorShortcut.GetComponent<BoxCollider>()
+                       ?? _specterArmorShortcut.gameObject.AddComponent<BoxCollider>();
+        collider.enabled = canUseShortcut;
+    }
+
     private static void AddExtraAssetsToShrine()
     {
         if (Singletons.WizardGirl is null) return;
@@ -73,12 +89,8 @@ public static class CustomWarpPatches
         savePoint.TransferLevelNumber = 3;
         savePoint.TransferSavePointNumber = 7;
 
-        // Only allow Underground -> Shrine direction if skippable bosses not enabled
-        if (!(ArchipelagoClient.ServerData.Settings?.SkippableBossesEnabled ?? true) &&
-            !(Singletons.GameSave?.flags.stage01Cleared ?? true))
-        {
-            savePoint.GetComponent<BoxCollider>().enabled = false;
-        }
+        _specterArmorShortcut = savePoint;
+        RefreshSpecterArmorShortcut();
 
         // Place new warp point in hallway to boss room, inside room area check volume to ensure texture load
         // This is placed regardless of whether the boss has been defeated yet, in order to give flexibility
@@ -682,5 +694,30 @@ public static class CustomWarpPatches
             saveSystem.AllSavePoint[6]?.transform.parent.gameObject.SetActive(true);
             saveSystem.AllSavePoint[7]?.transform.parent.gameObject.SetActive(true);
         }
+    }
+
+    [HarmonyPatch(typeof(NPCManage), nameof(NPCManage.Hit))]
+    private static class SpecterArmorDefeated
+    {
+        [HarmonyPostfix]
+        private static void Postfix(NPCManage __instance)
+        {
+            if (__instance.name == "Boss_Act01" && __instance.GetIsDeath())
+                RefreshSpecterArmorShortcut(bossJustDefeated: true);
+        }
+    }
+
+    [HarmonyPatch(typeof(SceneManager), nameof(SceneManager.OnSceneInitComplete))]
+    private static class SpecterArmorShortcutSceneReady
+    {
+        [HarmonyPostfix]
+        private static void Postfix() => RefreshSpecterArmorShortcut();
+    }
+
+    [HarmonyPatch(typeof(Game), nameof(Game.EnterLoaderScene))]
+    private static class SpecterArmorShortcutSceneChange
+    {
+        [HarmonyPrefix]
+        private static void Prefix() => _specterArmorShortcut = null;
     }
 }

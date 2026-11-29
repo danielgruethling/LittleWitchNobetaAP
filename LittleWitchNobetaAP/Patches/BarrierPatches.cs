@@ -299,6 +299,8 @@ public static class BarrierPatches
         private static bool MagicWallReleaseEventPrefix(MagicWall __instance)
             // ReSharper restore InconsistentNaming UnusedMember.Local
         {
+            if (BossBarrierPatches.CheckIsBarrierSuppressed(__instance)) return true;
+
             // Allows vanilla behavior is AP is disconnected
             if (!ArchipelagoClient.IsAuthenticated || ArchipelagoClient.Session is null)
             {

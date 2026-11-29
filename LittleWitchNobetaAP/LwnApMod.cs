@@ -120,6 +120,12 @@ public class LwnApMod : MelonMod
             SetConnectionSetting(editingFlag.Key, _stringToEdit);
             if (submitKeyPressed) FinishEditingTextField(editingFlag.Key);
         }
+        
+        //handle F2
+        if (Input.GetKeyDown(KeyCode.F2))
+        {
+            TeleportMenuPatches.OpenDebugSavePointMenu();
+        }
     }
 
     private static void DrawApMenu()
