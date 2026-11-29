@@ -1,5 +1,6 @@
 ﻿using HarmonyLib;
 using Il2Cpp;
+using LittleWitchNobetaAP.Utils;
 using MelonLoader;
 using UnityEngine;
 using UnityEngine.UI;
@@ -13,6 +14,43 @@ public static class TeleportMenuPatches
     private static UILabelHandler? _exitHandler;
     private static UITeleportHandler? _firstStage6Handler;
     private static UITeleportHandler? _firstStage1Handler;
+    private static bool _debugSavePointMenuOpen;
+
+    public static void OpenDebugSavePointMenu()
+    {
+        var scene = Game.sceneManager;
+        if (!Singletons.SaveLoaded || scene == null || Singletons.PlayerController is null
+            || _debugSavePointMenuOpen || MovementPatches.BlockInput
+            || scene.GetIsOpenSystemOption() || Game.IsOverlayUIOpened()) return;
+
+        var savePoints = scene.Save?.AllSavePoint;
+        if (savePoints == null || savePoints.Length == 0 || savePoints[0] == null) return;
+
+        _debugSavePointMenuOpen = true;
+        Game.AppearSavePointMenu(savePoints[0]);
+    }
+
+    [HarmonyPatch(typeof(StageUIManager), nameof(StageUIManager.OnSavePointMenuClosed))]
+    private static class DebugSavePointMenuClosed
+    {
+        [HarmonyPostfix]
+        private static void Postfix()
+        {
+            if (!_debugSavePointMenuOpen) return;
+            _debugSavePointMenuOpen = false;
+            Game.sceneManager.SetIsSystemOptionOpened(false);
+        }
+    }
+
+    [HarmonyPatch(typeof(Game), nameof(Game.EnterLoaderScene))]
+    private static class DebugSavePointMenuSceneChange
+    {
+        [HarmonyPostfix]
+        private static void Postfix()
+        {
+            _debugSavePointMenuOpen = false;
+        }
+    }
 
     [HarmonyPatch(typeof(UITeleport), nameof(UITeleport.Init))]
     private static class UITeleportInit
