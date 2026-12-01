@@ -36,26 +36,18 @@ public class ArchipelagoSaveFile
         var saveFilePath = $"UserData/Slot{LwnApMod.SelectedSaveSlot}.cfg";
         var saveFileExists = File.Exists(saveFilePath);
 
+        _receivedItemCount.Value = 0;
+        _checkedLoreItemLocations.Value = "";
         ArchipelagoSlotInfoCategory.SetFilePath(saveFilePath);
-        if (!saveFileExists)
+        if (!saveFileExists || LwnApMod.IsNewGame)
         {
             _seed.Value = seed;
         }
-        else
-        {
-            ArchipelagoClient.ServerData.Index = _receivedItemCount.Value;
-            ArchipelagoClient.ServerData.CheckedLoreItemLocations = _checkedLoreItemLocations.Value
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(int.Parse).ToList();
-        }
 
-        /*_hostName = ArchipelagoSlotInfoCategory.CreateEntry("HostName", string.Empty);
-        _slotName = ArchipelagoSlotInfoCategory.CreateEntry("SlotName", string.Empty);
-        _password = ArchipelagoSlotInfoCategory.CreateEntry("Password", string.Empty);
-        _port = ArchipelagoSlotInfoCategory.CreateEntry("Port", string.Empty);
-        _receivedItems = ArchipelagoSlotInfoCategory.CreateEntry("ReceivedItems", new List<long>());
-        _sentLocations = ArchipelagoSlotInfoCategory.CreateEntry("SentLocations", new List<long>());
-        _storedEvents = ArchipelagoSlotInfoCategory.CreateEntry("SentLocations", new Dictionary<long, List<SceneEvent>>());*/
+        ArchipelagoClient.ServerData.Index = _receivedItemCount.Value;
+        ArchipelagoClient.ServerData.CheckedLoreItemLocations = _checkedLoreItemLocations.Value
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(int.Parse).ToList();
     }
 
     public void UpdateItemCount(int itemCount)

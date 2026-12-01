@@ -94,13 +94,25 @@ public static class BarrierPatches
                 }));
             }
         }
-
+        
         var onStageLoadActions =
             ArchipelagoData.Barriers.OnStageLoadActionsByStageId[Singletons.SceneManager.stageId];
         foreach (var barrier in onStageLoadActions)
         {
+            if (ArchipelagoClient.ServerData.Settings?.SkippableBossesEnabled == true
+                && barrier.ItemName is "Defeat Enraged Armor Barrier" or "Underground Tania Arena Barrier")
+                continue;
+
             if (barrier.ItemName is not null)
             {
+                var mapping = ArchipelagoData.Barriers.ByItemName[barrier.ItemName].FirstOrDefault();
+                if (mapping?.Type == BarrierType.MagicPuzzle
+                    && ArchipelagoClient.ServerData.Settings?.BarrierBehaviour !=
+                    ArchipelagoSettings.MagicPuzzleGateBehaviourType.Randomized) continue;
+                if (mapping?.Type == BarrierType.MetalGate
+                    && ArchipelagoClient.ServerData.Settings?.ShortcutGateBehaviour !=
+                    ArchipelagoSettings.ShortcutGateBehaviourType.Randomized) continue;
+                
                 var hasItem = ArchipelagoClient.Session.Items.AllItemsReceived
                     .Any(item => item.ItemName == barrier.ItemName);
                 if (hasItem) continue;
@@ -299,8 +311,6 @@ public static class BarrierPatches
         private static bool MagicWallReleaseEventPrefix(MagicWall __instance)
             // ReSharper restore InconsistentNaming UnusedMember.Local
         {
-            if (BossBarrierPatches.CheckIsBarrierSuppressed(__instance)) return true;
-
             // Allows vanilla behavior is AP is disconnected
             if (!ArchipelagoClient.IsAuthenticated || ArchipelagoClient.Session is null)
             {
@@ -465,33 +475,40 @@ public static class BarrierPatches
             // Door flags must be reset or else doors will be automatically open on
             // scene load without going through the OpenDoor.ReleaseEvent call.
             // TODO: Double check if additional flags need to be reset
+            
+            if (ArchipelagoClient.ServerData.Settings?.ShortcutGateBehaviour ==
+                ArchipelagoSettings.ShortcutGateBehaviourType.Randomized)
+            {
+                Singletons.GameSave.flags.stage01OpenDoor01 = false;
+                Singletons.GameSave.flags.stage01OpenDoor02 = false;
+                Singletons.GameSave.flags.stage01OpenDoor03 = false;
+                Singletons.GameSave.flags.stage01Room08Door = false;
+                Singletons.GameSave.flags.stage02OpenDoor = false;
+                Singletons.GameSave.flags.stage02L03BackDoor = false;
+                Singletons.GameSave.flags.stage03Room01DoorL = false;
+                Singletons.GameSave.flags.stage03Room01DoorR = false;
+                Singletons.GameSave.flags.stage03Room08ToBack = false;
+                Singletons.GameSave.flags.stage03Stage04BackDoor = false;
+                Singletons.GameSave.flags.stage04Room02DoorSwitch = false;
+                Singletons.GameSave.flags.stage04Room04CrystalBall = false;
 
-            Singletons.GameSave.flags.stage01OpenDoor01 = false;
-            Singletons.GameSave.flags.stage01OpenDoor02 = false;
-            Singletons.GameSave.flags.stage01OpenDoor03 = false;
-            Singletons.GameSave.flags.stage01Room08Door = false;
-            Singletons.GameSave.flags.stage02OpenDoor = false;
-            Singletons.GameSave.flags.stage02L03BackDoor = false;
-            Singletons.GameSave.flags.stage03Room01DoorL = false;
-            Singletons.GameSave.flags.stage03Room01DoorR = false;
-            Singletons.GameSave.flags.stage03Room08ToBack = false;
-            Singletons.GameSave.flags.stage03Stage04BackDoor = false;
-            Singletons.GameSave.flags.stage04Room02DoorSwitch = false;
-            Singletons.GameSave.flags.stage04Room04CrystalBall = false;
+                Singletons.GameSave.flags.stage05Room02DoorSwitch = false;
+                Singletons.GameSave.flags.stage05Room03To04DoorSwitch = false;
+                Singletons.GameSave.flags.stage05Room04DoorSwitch = false;
 
-            Singletons.GameSave.flags.stage05Room02DoorSwitch = false;
-            Singletons.GameSave.flags.stage05Room03To04DoorSwitch = false;
-            Singletons.GameSave.flags.stage05Room04DoorSwitch = false;
+                Singletons.GameSave.flags.stage06Act02Alarm = false;
 
-            Singletons.GameSave.flags.stage06Act02Alarm = false;
-
-            Melon<LwnApMod>.Logger.Msg($"Reset door related flags.");
+                Melon<LwnApMod>.Logger.Msg($"Reset door related flags.");
+            }
 
             // Reset all barrier related flags. Flags cause barriers to release on stage load
             // without calling the typical method like ReleaseEvent, meaning logic could break
             // (e.g. player breaks switch and reloads stage, causing barrier to be released
             // even though they didn't get the corresponding barrier item)
 
+            if (ArchipelagoClient.ServerData.Settings?.BarrierBehaviour !=
+                ArchipelagoSettings.MagicPuzzleGateBehaviourType.Randomized) return;
+            
             Singletons.GameSave.flags.stage01MeetCat = false;
             Singletons.GameSave.flags.stage01Room03 = false;
             Singletons.GameSave.flags.stage01Room04 = false;

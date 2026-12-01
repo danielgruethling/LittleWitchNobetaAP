@@ -4,6 +4,8 @@ using Archipelago.MultiClient.Net.Enums;
 using Archipelago.MultiClient.Net.Helpers;
 using Archipelago.MultiClient.Net.Models;
 using Archipelago.MultiClient.Net.Packets;
+using System.Collections.Concurrent;
+using HarmonyLib;
 using Il2Cpp;
 using LittleWitchNobetaAP.Patches;
 using LittleWitchNobetaAP.Utils;
@@ -26,7 +28,10 @@ public class ArchipelagoClient : MonoBehaviour
     public static ArchipelagoSaveFile? ApSaveFile { get; set; }
     public static ArchipelagoSession? Session { get; private set; }
 
-    private static Queue<Tuple<ItemInfo, int>> PendingItems { get; } = new();
+    private static ConcurrentQueue<Tuple<ItemInfo, int>> PendingItems { get; } = new();
+    private static readonly ConcurrentQueue<(ArchipelagoSession Session, ItemInfo Item, int Index)> ReceivedItems = new();
+    private static bool _isLoadingSave = true;
+    private static bool _receivedSnapshotPending;
     private static readonly Random Random = new();
 
     /// <summary>
@@ -35,6 +40,8 @@ public class ArchipelagoClient : MonoBehaviour
     public void Connect()
     {
         if (IsAuthenticated || _isAttemptingConnection) return;
+        _isLoadingSave = true;
+        _receivedSnapshotPending = true;
 
         try
         {
@@ -202,6 +209,9 @@ public class ArchipelagoClient : MonoBehaviour
                 gameSave.stats.thunderMagicLevel = 0;
                 gameSave.stats.windMagicLevel = 0;
                 gameSave.stats.manaAbsorbLevel = 0;
+                gameSave.props.inventorySlots = Math.Clamp(gameSave.props.inventorySlots, 4, 8);
+                gameSave.props.currentInventoryIndex = Math.Clamp(gameSave.props.currentInventoryIndex,
+                    0, gameSave.props.inventorySlots - 1);
                 
                 // Load save
                 var switchData = new SceneSwitchData(gameSave.basic.stage, gameSave.basic.savePoint, false);
@@ -241,6 +251,9 @@ public class ArchipelagoClient : MonoBehaviour
 #endif
         Session = null;
         IsAuthenticated = false;
+        _isLoadingSave = true;
+        ReceivedItems.Clear();
+        PendingItems.Clear();
     }
 
     public new void SendMessage(string message)
@@ -255,11 +268,17 @@ public class ArchipelagoClient : MonoBehaviour
     private static void OnItemReceived(ReceivedItemsHelper helper)
     {
         var receivedItem = helper.DequeueItem();
+        var session = Session;
+        if (session is not null && ReferenceEquals(session.Items, helper))
+            ReceivedItems.Enqueue((session, receivedItem, helper.Index));
+    }
+
+    private static void HandleReceivedItem(ItemInfo receivedItem, int receivedItemIndex)
+    {
         var itemName = ArchipelagoData.Items.Keys.ToArray()[receivedItem.ItemId - 1];
         var itemGroup = ArchipelagoData.Items[itemName];
-        Thread.Sleep(20);
-        
-        if (helper.Index < ServerData.Index)
+
+        if (receivedItemIndex <= ServerData.Index)
         {
             switch (itemGroup)
             {
@@ -271,6 +290,7 @@ public class ArchipelagoClient : MonoBehaviour
                 case "Boss Souls":
                 case "Lore":
                 case "Trial Key":
+                case "Bag Upgrade":
                     GiveItem(receivedItem);
                     break;
             }
@@ -278,7 +298,7 @@ public class ArchipelagoClient : MonoBehaviour
             return;
         }
 
-        ServerData.Index++;
+        ServerData.Index = receivedItemIndex;
 
         // reward the item here
         // if items can be received while in an invalid state for actually handling them, they can be placed in a local
@@ -288,11 +308,43 @@ public class ArchipelagoClient : MonoBehaviour
 
     public static void DequeueItems()
     {
-        while (PendingItems.Count > 0)
+        var session = Session;
+        if (_isLoadingSave || !IsAuthenticated || session is null
+            || Singletons.WizardGirl?.playerController.CharacterControllable != true) return;
+
+        while (ReceivedItems.TryDequeue(out var received))
         {
-            var itemInfoTuple = PendingItems.Dequeue();
+            if (!ReferenceEquals(session, Session)) return;
+            if (!ReferenceEquals(received.Session, session)) continue;
+            if (_receivedSnapshotPending)
+            {
+                ServerData.Index = Math.Min(ServerData.Index, session.Items.AllItemsReceived.Count);
+                _receivedSnapshotPending = false;
+                // resync bags with AP state
+                IncrementWitchAbility("Progressive Bag Upgrade");
+            }
+            HandleReceivedItem(received.Item, received.Index);
+        }
+
+        while (PendingItems.TryDequeue(out var itemInfoTuple))
+        {
             GiveItem(itemInfoTuple.Item1);
         }
+    }
+
+    [HarmonyPatch(typeof(Game), nameof(Il2Cpp.Game.EnterLoaderScene))]
+    [HarmonyPatch(typeof(Game), nameof(Il2Cpp.Game.SwitchScene))]
+    private static class ItemSceneLoading
+    {
+        [HarmonyPrefix]
+        private static void Prefix() => _isLoadingSave = true;
+    }
+
+    [HarmonyPatch(typeof(SceneManager), nameof(SceneManager.OnSceneInitComplete))]
+    private static class ItemSceneReady
+    {
+        [HarmonyPostfix]
+        private static void Postfix() => _isLoadingSave = false;
     }
 
     private static void GiveItem(ItemInfo item)
@@ -500,37 +552,45 @@ public class ArchipelagoClient : MonoBehaviour
 
     private static void IncrementWitchAbility(string itemName)
     {
-        var attackMagicIncAmt = ServerData.Settings?.CondensedMagic ?? false ? ServerData.Settings?.MaxMagicLevel ?? 1 : 1;
+        var save = Singletons.GameSave;
+        var session = Session;
+        if (save == null || session == null) return;
+        var maxLevel = Math.Clamp(ServerData.Settings?.MaxMagicLevel ?? 5, 1, 5);
+        var count = session.Items.AllItemsReceived.Count(item => item.ItemName == itemName);
+        var magicLevel = ServerData.Settings?.CondensedMagic is true ? maxLevel : Math.Min(count, maxLevel);
         switch (itemName)
         {
             case "Arcane":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.secretMagicLevel += attackMagicIncAmt;
+                save.stats.secretMagicLevel = magicLevel;
                 break;
             case "Ice":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.iceMagicLevel += attackMagicIncAmt;
+                save.stats.iceMagicLevel = magicLevel;
                 break;
             case "Fire":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.fireMagicLevel += attackMagicIncAmt;
+                save.stats.fireMagicLevel = magicLevel;
                 break;
             case "Thunder":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.thunderMagicLevel += attackMagicIncAmt;
+                save.stats.thunderMagicLevel = magicLevel;
                 break;
             case "Wind":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.windMagicLevel += attackMagicIncAmt;
+                save.stats.windMagicLevel = magicLevel;
                 break;
             case "Mana Absorption":
-                if (Singletons.GameSave != null) Singletons.GameSave.stats.manaAbsorbLevel += attackMagicIncAmt;
+                save.stats.manaAbsorbLevel = magicLevel;
                 break;
             case "Progressive Bag Upgrade":
-                MelonCoroutines.Start(LwnApMod.RunOnMainThread(() =>
-                {
-                    var items = Singletons.WizardGirl?.g_PlayerItem;
-                    if (items == null) return;
-                    items.g_iItemSize += 1;
-                    Singletons.StageUi.itemBar.UpdateItemSize(items.g_iItemSize);
-                    Singletons.StageUi.itemBar.UpdateItemSprite(items.g_HoldItem);
-                }));
-
+                var items = Singletons.WizardGirl?.g_PlayerItem;
+                if (items == null) return;
+                var bagSize = Math.Clamp(4 + Math.Min(count, 4), 4,
+                    Math.Min(items.GetItemSizeMax(), items.g_HoldItem.Length));
+                var itemBar = Singletons.StageUi.itemBar;
+                var selectedIndex = Math.Clamp(itemBar.GetItemSelectPos(), 0, bagSize - 1);
+                items.g_iItemSize = bagSize;
+                save.props.inventorySlots = bagSize;
+                save.props.currentInventoryIndex = selectedIndex;
+                itemBar.UpdateItemSize(bagSize);
+                itemBar.UpdateItemSprite(items.g_HoldItem);
+                itemBar.UpdateItemSelectMove(selectedIndex);
                 break;
         }
     }

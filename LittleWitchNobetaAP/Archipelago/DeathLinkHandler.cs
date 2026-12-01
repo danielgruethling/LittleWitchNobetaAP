@@ -10,6 +10,8 @@ public class DeathLinkHandler
     private readonly Queue<DeathLink> _deathLinks = new();
     private readonly DeathLinkService _service;
     private readonly string _slotName;
+    private bool _deathLinkDeathPending;
+    private bool _deathReported;
 
     /// <summary>
     ///     instantiates our death link handler, sets up the hook for receiving death links, and enables death link if needed
@@ -68,6 +70,7 @@ public class DeathLinkHandler
             
             if (_deathLinks.Count < 1 || wizardGirl is null || !wizardGirl.playerController.CharacterControllable) return;
             _deathLinks.Dequeue();
+            _deathLinkDeathPending = true;
 
             // Kill the player
             wizardGirl?.SetForceSlip();
@@ -79,10 +82,34 @@ public class DeathLinkHandler
         }
     }
 
+    internal void ResetDeathState()
+    {
+        _deathLinkDeathPending = false;
+        _deathReported = false;
+    }
+
+    internal void RaisePlayerAlive()
+    {
+        if (_deathReported) ResetDeathState();
+    }
+
     /// <summary>
     ///     called to send a death link to the multiworld
     /// </summary>
     public void SendDeathLink()
+    {
+        if (_deathReported || Singletons.WizardGirl?.playerController.GetIsDead() != true) return;
+        _deathReported = true;
+        if (_deathLinkDeathPending)
+        {
+            _deathLinkDeathPending = false;
+            return;
+        }
+
+        BroadcastDeathLink();
+    }
+
+    private void BroadcastDeathLink()
     {
         try
         {
