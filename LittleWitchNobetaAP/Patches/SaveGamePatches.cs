@@ -51,6 +51,16 @@ public static class SaveGamePatches
             if (File.Exists(saveFilePath)) File.Delete(saveFilePath);
         }
     }
+    
+    [HarmonyPatch(typeof(Game), nameof(Game.SwitchTitleScene))]
+    private static class GameSwitchTitleScene
+    {
+        [HarmonyPrefix]
+        private static void Prefix(bool writeGameSave)
+        {
+            if (writeGameSave) ArchipelagoClient.ApSaveFile?.Save();
+        }
+    }
 
     [HarmonyPatch(typeof(Game), nameof(Game.WriteGameSave), new Type[] { })]
     private static class GameWriteGameSave

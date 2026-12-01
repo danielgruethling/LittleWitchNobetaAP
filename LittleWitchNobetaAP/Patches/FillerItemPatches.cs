@@ -132,9 +132,10 @@ public static class FillerItemPatches
             // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             if (!EventQueue.Any()) return;
-            if (Singletons.SceneManager.stageId <= 1) return;
-            // This flag should be false during cutscenes or UI menus
-            if (!__instance.PlayerController.CharacterControllable) return;
+            var scene = Singletons.SceneManager;
+            if (scene == null || scene.stageId <= 1 || scene.GetIsOpenSystemOption()
+                             || Game.IsOverlayUIOpened() || MovementPatches.BlockInput
+                             || !__instance.PlayerController.CharacterControllable) return;
             if (_trapCooldown > 0)
             {
                 _trapCooldown -= __instance.PlayerController.DeltaTime;

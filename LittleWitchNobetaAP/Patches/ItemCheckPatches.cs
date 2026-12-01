@@ -92,13 +92,6 @@ public static class ItemCheckPatches
             var loadScript = __instance.Cast<LoadScript>();
             var newEvents = loadScript.Event.SkipLast(1).ToArray();
             loadScript.Event = newEvents;
-
-            ArchipelagoClient.Session.Locations.CompleteLocationChecks(
-                ArchipelagoClient.Session.Locations.GetLocationIdFromName(
-                    "Little Witch Nobeta", "Spirit Realm - Thunder spell from Vanessa V2"));
-            ArchipelagoClient.Session.Locations.CompleteLocationChecks(
-                ArchipelagoClient.Session.Locations.GetLocationIdFromName(
-                    "Little Witch Nobeta", "Spirit Realm - 101. Proud King's Crafted Soul Shard from Vanessa V2"));
         }
     }
 
@@ -223,6 +216,12 @@ public static class ItemCheckPatches
                         ArchipelagoData.GetLocationIdByName("Dark Tunnel - 78. Ancient Throne Rune from Vanessa"));
                     ArchipelagoClient.Session?.Locations.CompleteLocationChecks(
                         ArchipelagoData.GetLocationIdByName("Dark Tunnel - 77. The Throne from Vanessa"));
+                    break;
+                case "Boss_Level05":
+                    ArchipelagoClient.Session?.Locations.CompleteLocationChecks(
+                        ArchipelagoData.GetLocationIdByName("Spirit Realm - Thunder spell from Vanessa V2"));
+                    ArchipelagoClient.Session?.Locations.CompleteLocationChecks(
+                        ArchipelagoData.GetLocationIdByName("Spirit Realm - 101. Proud King's Crafted Soul Shard from Vanessa V2"));
                     break;
                 case "Boss_Level06":
                 {
