@@ -21,7 +21,8 @@ public class ArchipelagoClient : MonoBehaviour
     private const string Game = "Little Witch Nobeta";
 
     public static readonly ArchipelagoSessionData ServerData = new();
-    private bool _isAttemptingConnection;
+    private static bool _isAttemptingConnection;
+    private static int _connectionAttemptCount;
 
     public static bool IsAuthenticated { get; private set; }
     public static DeathLinkHandler? DeathLinkHandler { get; private set; }
@@ -32,6 +33,9 @@ public class ArchipelagoClient : MonoBehaviour
     private static readonly ConcurrentQueue<(ArchipelagoSession Session, ItemInfo Item, int Index)> ReceivedItems = new();
     private static bool _isLoadingSave = true;
     private static bool _receivedSnapshotPending;
+    public static bool CanWriteApSaveFile => IsAuthenticated && !_isLoadingSave && Session is not null
+        && ServerData.Settings is not null && (!_receivedSnapshotPending || Session.Items.AllItemsReceived.Count == 0)
+        && ReceivedItems.IsEmpty && PendingItems.IsEmpty;
     private static readonly Random Random = new();
 
     /// <summary>
@@ -40,58 +44,82 @@ public class ArchipelagoClient : MonoBehaviour
     public void Connect()
     {
         if (IsAuthenticated || _isAttemptingConnection) return;
+        _isAttemptingConnection = true;
         _isLoadingSave = true;
         _receivedSnapshotPending = true;
-
+        LwnApMod.ShowApConnectionUI = false;
+        var attempt = ++_connectionAttemptCount;
         try
         {
-            Session = ArchipelagoSessionFactory.CreateSession(ServerData.Hostname, Convert.ToInt32(ServerData.Port));
+            if (ApSaveFile?.SaveSlot != LwnApMod.SelectedSaveSlot) ApSaveFile = new ArchipelagoSaveFile();
+            ApSaveFile.SaveServerData(ServerData);
+            var session = ArchipelagoSessionFactory.CreateSession(ServerData.Hostname, Convert.ToInt32(ServerData.Port));
+            Session = session;
             SetupSession();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                LoginResult result;
+                try
+                {
+                    result = session.TryConnectAndLogin(Game, ServerData.SlotName, ItemsHandlingFlags.AllItems,
+                        new Version(APVersion), password: ServerData.Password, requestSlotData: true);
+                }
+                catch (Exception e)
+                {
+                    result = new LoginFailure(e.Message);
+                }
+                LwnApMod.QueueOnMainThread(() =>
+                {
+                    if (attempt != _connectionAttemptCount || !ReferenceEquals(Session, session)) return;
+                    try { HandleConnectResult(result); }
+                    catch (Exception e)
+                    {
+                        Melon<LwnApMod>.Logger.Error(e);
+                        HandleFailedConnection();
+                    }
+                });
+            });
         }
         catch (Exception e)
         {
             Melon<LwnApMod>.Logger.Error(e);
+            HandleFailedConnection();
         }
-
-        TryConnect();
     }
 
-    /// <summary>
-    ///     add handlers for Archipelago events
-    /// </summary>
     private void SetupSession()
     {
-        if (Session == null) return;
-        Session.MessageLog.OnMessageReceived += message => ArchipelagoConsole.LogMessage(message.ToString());
-        Session.Items.ItemReceived += OnItemReceived;
-        Session.Socket.ErrorReceived += OnSessionErrorReceived;
-        Session.Socket.SocketClosed += OnSessionSocketClosed;
+        var session = Session;
+        if (session is null) return;
+        session.MessageLog.OnMessageReceived += message =>
+        {
+            LwnApMod.QueueOnMainThread(() =>
+            {
+                if (ReferenceEquals(Session, session)) ArchipelagoConsole.LogMessage(message.ToString());
+            });
+        };
+        session.Items.ItemReceived += OnItemReceived;
+        session.Socket.ErrorReceived += (error, message) =>
+        {
+            LwnApMod.QueueOnMainThread(() =>
+            {
+                if (ReferenceEquals(Session, session)) OnSessionErrorReceived(error, message);
+            });
+        };
+        session.Socket.SocketClosed += reason =>
+        {
+            LwnApMod.QueueOnMainThread(() =>
+            {
+                if (ReferenceEquals(Session, session) && !_isAttemptingConnection) OnSessionSocketClosed(reason);
+            });
+        };
     }
 
-    /// <summary>
-    ///     attempt to connect to the server with our connection info
-    /// </summary>
-    private void TryConnect()
+    private static void HandleFailedConnection()
     {
-        try
-        {
-            // it's safe to thread this function call but unity notoriously hates threading so do not use excessively
-            ThreadPool.QueueUserWorkItem(_ => HandleConnectResult(
-                Session?.TryConnectAndLogin(
-                    Game,
-                    ServerData.SlotName,
-                    ItemsHandlingFlags.AllItems,
-                    new Version(APVersion),
-                    password: ServerData.Password,
-                    requestSlotData: true
-                ) ?? throw new ArgumentNullException()));
-        }
-        catch (Exception e)
-        {
-            Melon<LwnApMod>.Logger.Error(e);
-            HandleConnectResult(new LoginFailure(e.ToString()));
-            _isAttemptingConnection = false;
-        }
+        Disconnect();
+        MovementPatches.BlockInput = true;
+        LwnApMod.ShowApConnectionUI = true;
     }
 
     /// <summary>
@@ -121,9 +149,7 @@ public class ArchipelagoClient : MonoBehaviour
                     Melon<LwnApMod>.Logger.Error(outText);
                     ArchipelagoConsole.LogMessage(outText);
                             
-                    Disconnect();
-                    IsAuthenticated = false;
-                    _isAttemptingConnection = false;
+                    HandleFailedConnection();
                     return;
                 }
             }
@@ -133,9 +159,7 @@ public class ArchipelagoClient : MonoBehaviour
                 Melon<LwnApMod>.Logger.Error(outText);
                 ArchipelagoConsole.LogMessage(outText);
                             
-                Disconnect();
-                IsAuthenticated = false;
-                _isAttemptingConnection = false;
+                HandleFailedConnection();
                 return;
             }
 
@@ -174,8 +198,10 @@ public class ArchipelagoClient : MonoBehaviour
                 }
             }
             
+            var connectionAttempt = _connectionAttemptCount;
             MelonCoroutines.Start(LwnApMod.RunOnMainThread(() =>
             {
+                if (connectionAttempt != _connectionAttemptCount || !IsAuthenticated) return;
                 if (LwnApMod.IsNewGame)
                 {
                     // Generate the save and apply flag modifications
@@ -216,6 +242,7 @@ public class ArchipelagoClient : MonoBehaviour
                 // Load save
                 var switchData = new SceneSwitchData(gameSave.basic.stage, gameSave.basic.savePoint, false);
                 Il2Cpp.Game.SwitchGameSave(gameSave);
+                ApSaveFile?.Save();
                 Il2Cpp.Game.SwitchScene(switchData);
             }));
             
@@ -230,8 +257,7 @@ public class ArchipelagoClient : MonoBehaviour
 
             Melon<LwnApMod>.Logger.Error(outText);
 
-            IsAuthenticated = false;
-            Disconnect();
+            HandleFailedConnection();
         }
 
         ArchipelagoConsole.LogMessage(outText);
@@ -243,6 +269,7 @@ public class ArchipelagoClient : MonoBehaviour
     /// </summary>
     public static void Disconnect()
     {
+        _isAttemptingConnection = false;
         Melon<LwnApMod>.Logger.Msg("disconnecting from server...");
 #if NET35
         session?.Socket.Disconnect();
@@ -457,12 +484,14 @@ public class ArchipelagoClient : MonoBehaviour
         }
     }
 
-    private static void GiveSouls(SoulSystem.SoulType soulType, int numSouls)
+    private static void GiveSouls(SoulSystem.SoulType soulType)
     {
+        var soulAmount = ServerData.Settings?.SoulGainBaseValue ?? 250 
+            * Random.Next(1, ServerData.Settings?.SoulGainFactor ?? 2 + 1);
         if (Singletons.WizardGirl != null)
             MelonCoroutines.Start(LwnApMod.RunOnMainThread(() =>
                 Il2Cpp.Game.CreateSoul(soulType,
-                    Singletons.WizardGirl.transform.position, numSouls)));
+                    Singletons.WizardGirl.transform.position, soulAmount)));
     }
 
     private static void GiveFiller(string itemName)
@@ -521,13 +550,13 @@ public class ArchipelagoClient : MonoBehaviour
                 GiveGameItem(ItemSystem.ItemType.HolyB);
                 break;
             case "Souls":
-                GiveSouls(SoulSystem.SoulType.Money, 400);
+                GiveSouls(SoulSystem.SoulType.Money);
                 break;
             case "HP Souls":
-                GiveSouls(SoulSystem.SoulType.HP, Random.Next(1, 400));
+                GiveSouls(SoulSystem.SoulType.HP);
                 break;
             case "MP Souls":
-                GiveSouls(SoulSystem.SoulType.MP, Random.Next(1, 400));
+                GiveSouls(SoulSystem.SoulType.MP);
                 break;
         }
     }

@@ -336,4 +336,7 @@
         <Folder Include="Utils\Extensions\"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <Reference Include="Tomlet"><HintPath>lib\MelonLoader\net6\Tomlet.dll</HintPath><Private>false</Private></Reference>
+    </ItemGroup>
 </Project>

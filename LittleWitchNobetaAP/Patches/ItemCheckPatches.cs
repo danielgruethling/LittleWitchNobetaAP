@@ -3,6 +3,7 @@ using Archipelago.MultiClient.Net.Packets;
 using HarmonyLib;
 using Il2Cpp;
 using LittleWitchNobetaAP.Archipelago;
+using LittleWitchNobetaAP.Utils;
 using MelonLoader;
 using Object = UnityEngine.Object;
 
@@ -10,13 +11,20 @@ namespace LittleWitchNobetaAP.Patches;
 
 public static class ItemCheckPatches
 {
+    private const string FakeFloorLocation = "Lava Ruins - Fake floor bait item";
+    private const string TeleportLocation = "Secret Passage - Teleport from Enraged Armor";
+    private static Item? _fakeFloorPickup;
+    private static bool _spawningFakeFloorPickup;
+
+    private static bool IsConnected => ArchipelagoClient.IsAuthenticated
+        && ArchipelagoClient.Session is not null;
+
     [HarmonyPatch(typeof(TreasureBox), nameof(TreasureBox.Init))]
     private static class TreasureBoxInit
     {
         [HarmonyPostfix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
         private static void TreasureBoxInitPostfix(ref TreasureBox __instance)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             // remove chest contents
             __instance.ItemType = ItemSystem.ItemType.Null;
@@ -27,9 +35,8 @@ public static class ItemCheckPatches
     private static class TreasureBoxSetOpen
     {
         [HarmonyPostfix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
         private static void TreasureBoxSetOpenPostfix(TreasureBox __instance)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             if (!ArchipelagoClient.IsAuthenticated || ArchipelagoClient.Session is null) return;
             
@@ -61,9 +68,8 @@ public static class ItemCheckPatches
     private static class CatEventOpenEvent
     {
         [HarmonyPrefix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
         private static bool CatEventOpenEventPrefix(CatEvent __instance)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             if (__instance.name is "04_CatAbsorbSkill" or "04_SkillBookAgain"
                 && ArchipelagoClient.IsAuthenticated
@@ -81,9 +87,10 @@ public static class ItemCheckPatches
     private static class SceneEventInitData
     {
         [HarmonyPostfix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once UnusedMember.Local UnusedParameter.Local
+        // ReSharper disable InconsistentNaming
         private static void LoadScriptInitPostfix(SceneEvent __instance, SceneEventManager SEM)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
+            // ReSharper restore InconsistentNaming
         {
             if (__instance.name is not "LoadScriptRoomBossEnd"
                 || !ArchipelagoClient.IsAuthenticated
@@ -100,13 +107,33 @@ public static class ItemCheckPatches
     private static class PlayerItemPickUp
     {
         [HarmonyPrefix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
-        private static bool ItemPickUpPrefix(PlayerItem __instance)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
+        // ReSharper disable once UnusedMember.Local
+        // ReSharper disable InconsistentNaming
+        private static bool ItemPickUpPrefix(PlayerItem __instance, ref bool __result)
+            // ReSharper restore InconsistentNaming
         {
-            Melon<LwnApMod>.Logger.Msg($"Picked up item {__instance.GetItemData().name}");
-            if (!__instance.GetItemData().name.Contains("Item_Property")) return true;
-            var propertyId = __instance.GetItemData().GetPropertyID();
+            var pickupItem = __instance.GetItemData();
+            if (pickupItem == null) return true;
+            var pickupLocation = pickupItem.GetItemType() == ItemSystem.ItemType.AreaTeleport
+                                 && Singletons.SceneManager?.stageId == (int)StageId.Shrine
+                ? TeleportLocation
+                : _fakeFloorPickup?.Pointer == pickupItem.Pointer ? FakeFloorLocation : null;
+            if (pickupLocation is not null)
+            {
+                __result = false;
+                if (!IsConnected) return false;
+
+                var locationId = ArchipelagoData.GetLocationIdByName(pickupLocation);
+                if (!ArchipelagoClient.Session!.Locations.AllLocationsChecked.Contains(locationId))
+                    ArchipelagoClient.Session.Locations.CompleteLocationChecks(locationId);
+                if (_fakeFloorPickup?.Pointer == pickupItem.Pointer) _fakeFloorPickup = null;
+                pickupItem.PickUp();
+                return false;
+            }
+
+            Melon<LwnApMod>.Logger.Msg($"Picked up item {pickupItem.name}");
+            if (!pickupItem.name.Contains("Item_Property")) return true;
+            var propertyId = pickupItem.GetPropertyID();
             Melon<LwnApMod>.Logger.Msg($"Item property ID:  {propertyId}");
 
             if (ArchipelagoClient.IsAuthenticated && ArchipelagoClient.Session is not null)
@@ -146,7 +173,7 @@ public static class ItemCheckPatches
             }
 
             MelonCoroutines.Start(LwnApMod.RunOnMainThread(() =>
-                Object.Destroy(__instance.GetItemData().gameObject)));
+                Object.Destroy(pickupItem.gameObject)));
 
             return false;
         }
@@ -157,9 +184,8 @@ public static class ItemCheckPatches
     private static class GameAppearEventPrompt
     {
         [HarmonyPrefix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once InconsistentNaming UnusedMember.Local UnusedParameter.Local
         private static bool BlockNoItemMsg(Game __instance, string content)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             return content != "No item";
         }
@@ -172,9 +198,10 @@ public static class ItemCheckPatches
     private static class GamePropertyDataHasPropUnlocked
     {
         [HarmonyPrefix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once UnusedMember.Local UnusedParameter.Local
+        // ReSharper disable InconsistentNaming
         private static bool CheckIfLocationChecked(GamePropertyData __instance, int index, ref bool __result)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
+            // ReSharper restore InconsistentNaming
         {
             if (!ArchipelagoClient.IsAuthenticated || ArchipelagoClient.Session is null) return true;
             // Use actual received lore data for special AP lore received menu
@@ -190,9 +217,8 @@ public static class ItemCheckPatches
     private static class NpcManageHit
     {
         [HarmonyPostfix]
-        // ReSharper disable InconsistentNaming UnusedMember.Local
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
         private static void NpcManageHitPostfix(NPCManage __instance)
-            // ReSharper restore InconsistentNaming UnusedMember.Local
         {
             if (!__instance.GetIsDeath()) return;
 
@@ -205,10 +231,6 @@ public static class ItemCheckPatches
 
             switch (__instance.name)
             {
-                case "Boss_Act01_Plus":
-                    ArchipelagoClient.Session?.Locations.CompleteLocationChecks(
-                        ArchipelagoData.GetLocationIdByName("Secret Passage - Teleport from Enraged Armor"));
-                    break;
                 case "Boss_Level04":
                     ArchipelagoClient.Session?.Locations.CompleteLocationChecks(
                         ArchipelagoData.GetLocationIdByName("Dark Tunnel - 100. King's Final Honor from Vanessa"));
@@ -237,6 +259,108 @@ public static class ItemCheckPatches
                     break;
                 }
             }
+        }
+    }
+
+    [HarmonyPatch(typeof(ItemSystem), nameof(ItemSystem.NewItem))]
+    private static class ItemSystemNewItem
+    {
+        [HarmonyPrefix]
+        // ReSharper disable once UnusedMember.Local
+        private static bool Prefix(ItemSystem.ItemType type)
+            => !IsConnected || Singletons.SceneManager.stageId != (int)StageId.Shrine
+            || type != ItemSystem.ItemType.AreaTeleport
+            || (!ArchipelagoClient.Session!.Locations.AllLocationsChecked.Contains(
+                    ArchipelagoData.GetLocationIdByName(TeleportLocation))
+                && !UnityUtils.FindComponentsByTypeForced<Item>().Any(item => item.gameObject.activeInHierarchy
+                    && item.GetItemType() == ItemSystem.ItemType.AreaTeleport));
+    }
+
+    [HarmonyPatch(typeof(ItemPool), nameof(ItemPool.NewUse))]
+    private static class ItemPoolNewUse
+    {
+        [HarmonyPostfix]
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
+        private static void Postfix(Item __result, bool isDiscarded)
+        {
+            if (__result == null) return;
+            if (_fakeFloorPickup?.Pointer == __result.Pointer) _fakeFloorPickup = null;
+            if (!IsConnected || isDiscarded) return;
+            if (_spawningFakeFloorPickup && __result.GetItemType() == ItemSystem.ItemType.HPCureBig)
+                _fakeFloorPickup = __result;
+            else if (__result.GetItemType() != ItemSystem.ItemType.AreaTeleport
+                     || Singletons.SceneManager.stageId != (int)StageId.Shrine) return;
+            __result.SetCanSave(false);
+            __result.SetAliveTime(0);
+        }
+    }
+
+    [HarmonyPatch(typeof(OpenScriptEvent), nameof(OpenScriptEvent.OpenEvent))]
+    private static class OpenScriptEventOpenEvent
+    {
+        [HarmonyPrefix]
+        // ReSharper disable once UnusedMember.Local
+        // ReSharper disable InconsistentNaming
+        private static bool Prefix(OpenScriptEvent __instance, out bool __state)
+            // ReSharper restore InconsistentNaming
+        {
+            __state = _spawningFakeFloorPickup;
+            if (!IsConnected || Singletons.SceneManager.stageId != (int)StageId.LavaRuins
+                || __instance.ScriptEventType != SaveSystem.ScriptType.L03Room04Item) return true;
+
+            if (ArchipelagoClient.Session!.Locations.AllLocationsChecked.Contains(
+                    ArchipelagoData.GetLocationIdByName(FakeFloorLocation))
+                || (_fakeFloorPickup != null && _fakeFloorPickup.gameObject.activeInHierarchy))
+            {
+                Singletons.GameSave!.flags.stage03Room04Item = true;
+                return false;
+            }
+            _spawningFakeFloorPickup = true;
+            return true;
+        }
+
+        [HarmonyFinalizer]
+        // ReSharper disable once InconsistentNaming UnusedMember.Local
+        private static void Finalizer(bool __state)
+            => _spawningFakeFloorPickup = __state;
+    }
+
+    [HarmonyPatch(typeof(SceneManager), nameof(SceneManager.OnSceneInitComplete))]
+    private static class OnSceneInitComplete
+    {
+        [HarmonyPostfix]
+        // ReSharper disable once UnusedMember.Local
+        private static void Postfix()
+        {
+            if (!IsConnected) return;
+            if (Singletons.SceneManager.stageId == (int)StageId.Shrine
+                && Singletons.GameSave?.flags.stage01Room10 == true)
+            {
+                var source = UnityUtils.FindComponentsByTypeForced<ScriptSceneEventEnable>()
+                    .FirstOrDefault(e => e.EventType == SaveSystem.ScriptType.L01Room10);
+                if (source == null || source.Special.Length == 0 || source.Special[0] == null) return;
+
+                Singletons.ItemSystem?.NewItem(ItemSystem.ItemType.AreaTeleport,
+                    source.Special[0]!.transform.position, source.Special[0]!.transform.rotation);
+            }
+
+            if (Singletons.SceneManager.stageId != (int)StageId.LavaRuins
+                || Singletons.GameSave?.flags.stage03Room04Item != true) return;
+
+            UnityUtils.FindComponentsByTypeForced<OpenScriptEvent>()
+                .FirstOrDefault(e => e.ScriptEventType == SaveSystem.ScriptType.L03Room04Item)?.OpenEvent();
+        }
+    }
+
+    [HarmonyPatch(typeof(Game), nameof(Game.EnterLoaderScene))]
+    private static class EnterLoaderScene
+    {
+        [HarmonyPrefix]
+        // ReSharper disable once UnusedMember.Local
+        private static void Prefix()
+        {
+            _fakeFloorPickup = null;
+            _spawningFakeFloorPickup = false;
         }
     }
 }

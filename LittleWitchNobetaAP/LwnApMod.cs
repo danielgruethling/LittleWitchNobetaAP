@@ -1,4 +1,5 @@
-﻿using System.Collections;
+using System.Collections;
+using System.Collections.Concurrent;
 using Il2Cpp;
 using LittleWitchNobetaAP.Archipelago;
 using LittleWitchNobetaAP.Patches;
@@ -12,6 +13,8 @@ public class LwnApMod : MelonMod
     private const string ModDisplayInfo = $"{MyPluginInfo.PluginName} v{MyPluginInfo.PluginVersion}";
     private const string APDisplayInfo = $"Archipelago v{ArchipelagoClient.APVersion}";
     private static bool _showApConnectionGUI;
+    private static readonly ConcurrentQueue<Action> MainThreadActions = new();
+    public static void QueueOnMainThread(Action action) => MainThreadActions.Enqueue(action);
     private static ArchipelagoClient? ArchipelagoClient { get; set; }
 
     private static float _guiScale = 1f;
@@ -33,6 +36,7 @@ public class LwnApMod : MelonMod
         get => _showApConnectionGUI;
         set
         {
+            if (_showApConnectionGUI == value) return;
             _showApConnectionGUI = value;
             if (_showApConnectionGUI)
                 MelonEvents.OnGUI.Subscribe(DrawApMenu, 100); // The higher the value, the lower the priority.
@@ -44,6 +48,23 @@ public class LwnApMod : MelonMod
     public static int SelectedSaveSlot { get; set; }
     public static bool IsNewGame { get; set; }
     public static GameDifficulty GameDifficulty { get; set; }
+
+    public static void BeginSlotConnection(int slot, bool newGame)
+    {
+        ArchipelagoClient.ApSaveFile?.Save();
+        ArchipelagoClient.Disconnect();
+        SelectedSaveSlot = slot;
+        IsNewGame = newGame;
+        ClearAllEditingFlags();
+        _stringToEdit = "";
+        _stringCursorPosition = 0;
+        _showPassword = false;
+        _showPort = false;
+        MovementPatches.BlockInput = true;
+        ArchipelagoClient.ApSaveFile = new ArchipelagoSaveFile();
+        ShowApConnectionUI = true;
+        if (ArchipelagoClient.ApSaveFile.TryLoadServerData() && !newGame) ArchipelagoClient?.Connect();
+    }
 
     public override void OnInitializeMelon()
     {
@@ -71,6 +92,11 @@ public class LwnApMod : MelonMod
 
     private void Update()
     {
+        while (MainThreadActions.TryDequeue(out var action))
+        {
+            try { action(); }
+            catch (Exception e) { LoggerInstance.Error(e); }
+        }
         var submitKeyPressed = false;
 
         //handle text input
@@ -93,6 +119,12 @@ public class LwnApMod : MelonMod
                 _stringToEdit = _stringToEdit.Insert(_stringCursorPosition, Input.inputString);
                 _stringCursorPosition++;
             }
+        }
+        
+        //handle return
+        if (Input.GetKeyDown(KeyCode.Return))
+        {
+            submitKeyPressed = true;
         }
 
         //handle backspacing

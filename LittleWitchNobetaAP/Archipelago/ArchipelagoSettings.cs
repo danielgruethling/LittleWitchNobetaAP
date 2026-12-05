@@ -80,8 +80,8 @@ public class ArchipelagoSettings
     public bool EntranceRandomizationEnabled;
     public bool TrialKeysEnabled;
     public bool DeathLinkEnabled;
-    public int SoulGainBaseValue;
-    public int SoulGainFactor;
+    public int SoulGainBaseValue = 250;
+    public int SoulGainFactor = 2;
 
     public bool DisableDarkTunnelThunderWall;
     public bool DisableDarkTunnelBridgeCollapse;
@@ -116,6 +116,10 @@ public class ArchipelagoSettings
         RandomizeCrystalsEnabled = (bool)slotData["randomize_crystals"];
         CondensedMagic = (bool)slotData["condensed_magic"];
         MaxMagicLevel = (int)(long)slotData["max_magic_level"];
+        if (slotData.TryGetValue("soul_gain_base_value", out var soulGainBaseValue))
+            SoulGainBaseValue = Math.Clamp(Convert.ToInt32(soulGainBaseValue), 1, 1000);
+        if (slotData.TryGetValue("soul_gain_factor", out var soulGainFactor))
+            SoulGainFactor = Math.Clamp(Convert.ToInt32(soulGainFactor), 1, 100);
         DisableDarkTunnelThunderWall = (bool)slotData["disable_dark_tunnel_thunder_wall"];
         DisableDarkTunnelBridgeCollapse = (bool)slotData["disable_dark_tunnel_bridge_collapse"];
         DisableUnimportantCutscenes = (bool)slotData["disable_unimportant_cutscenes"];
